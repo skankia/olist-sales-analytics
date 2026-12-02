@@ -1,0 +1,68 @@
+// =========================================================
+// DAX measures used in the Power BI report
+// Home table: 'dw fact_sales'
+// Canceled and unavailable orders are excluded from revenue
+// =========================================================
+
+Revenue =
+CALCULATE (
+    SUM ( 'dw fact_sales'[price] ),
+    NOT 'dw fact_sales'[order_status] IN { "canceled", "unavailable" }
+)
+
+Orders =
+CALCULATE (
+    DISTINCTCOUNT ( 'dw fact_sales'[order_id] ),
+    NOT 'dw fact_sales'[order_status] IN { "canceled", "unavailable" }
+)
+
+Avg Order Value =
+DIVIDE ( [Revenue], [Orders] )
+
+// Unique customers (customer_id in the source is per order)
+Customers =
+CALCULATE (
+    COUNTROWS ( SUMMARIZE ( 'dw fact_sales', 'dw dim_customer'[customer_unique_id] ) ),
+    NOT 'dw fact_sales'[order_status] IN { "canceled", "unavailable" }
+)
+
+Revenue YoY % =
+VAR PrevYear =
+    CALCULATE ( [Revenue], SAMEPERIODLASTYEAR ( 'dw dim_date'[full_date] ) )
+RETURN
+    DIVIDE ( [Revenue] - PrevYear, PrevYear )
+
+// Averaged at order level, so multi-item orders are not over-weighted
+Avg Delivery Days =
+AVERAGEX (
+    CALCULATETABLE (
+        SUMMARIZE ( 'dw fact_sales', 'dw fact_sales'[order_id], 'dw fact_sales'[delivery_days] ),
+        'dw fact_sales'[order_status] = "delivered",
+        NOT ISBLANK ( 'dw fact_sales'[delivered_ts] )
+    ),
+    'dw fact_sales'[delivery_days]
+)
+
+// Numerator and denominator use the same set of delivered orders
+Late Delivery % =
+VAR DeliveredOrders =
+    CALCULATETABLE (
+        VALUES ( 'dw fact_sales'[order_id] ),
+        'dw fact_sales'[order_status] = "delivered",
+        NOT ISBLANK ( 'dw fact_sales'[delivered_ts] )
+    )
+RETURN
+    DIVIDE (
+        CALCULATE ( DISTINCTCOUNT ( 'dw fact_sales'[order_id] ),
+                    DeliveredOrders, 'dw fact_sales'[is_late] = TRUE () ),
+        COUNTROWS ( DeliveredOrders )
+    )
+
+Freight Share % =
+DIVIDE (
+    CALCULATE (
+        SUM ( 'dw fact_sales'[freight_value] ),
+        NOT 'dw fact_sales'[order_status] IN { "canceled", "unavailable" }
+    ),
+    [Revenue]
+)
